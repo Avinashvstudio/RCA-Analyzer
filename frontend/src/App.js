@@ -29,6 +29,7 @@ function App() {
   const [alarms, setAlarms] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [suggestedQuestions, setSuggestedQuestions] = useState([]);
+  const [loadStatus, setLoadStatus] = useState('');
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -62,11 +63,34 @@ function App() {
     setShowLoadModal(false);
   };
 
-  const loadIncidentDemo = async () => {
+  const beginLoad = (status) => {
+    setShowLoadModal(false);
     setIsLoading(true);
+    setLoadStatus(status);
+  };
+
+  const endLoad = () => {
+    setIsLoading(false);
+    setLoadStatus('');
+  };
+
+  const formatLoadError = (error, fallback) => {
+    if (error.code === 'ECONNABORTED') {
+      return '**Request timed out.** The backend is still processing — check that it is running and try a smaller repo, or wait and retry.';
+    }
+    if (error.message === 'Network Error' || !error.response) {
+      return '**Cannot reach the API.** Start the backend: `cd backend && PORT=8001 python main.py`';
+    }
+    return `**${fallback}**: ${error.response?.data?.detail || error.message}`;
+  };
+
+  const loadIncidentDemo = async () => {
+    beginLoad('Indexing incident evidence (first run may take 1–2 min)...');
     addMessage('user', 'Loading demo incident: INC-2026-0847');
     try {
-      const response = await axios.post(`${API_BASE}/api/demo-incident`);
+      const response = await axios.post(`${API_BASE}/api/demo-incident`, null, {
+        timeout: 300000,
+      });
       applySession(response.data, 'incident');
       const s = response.data.stats;
       addMessage('assistant',
@@ -81,20 +105,19 @@ function App() {
         { isSessionLoaded: true }
       );
     } catch (error) {
-      addMessage('assistant',
-        `**Failed to load incident**: ${error.response?.data?.detail || error.message}`,
-        { isError: true }
-      );
+      addMessage('assistant', formatLoadError(error, 'Failed to load incident'), { isError: true });
     } finally {
-      setIsLoading(false);
+      endLoad();
     }
   };
 
   const loadRepository = async (url) => {
-    setIsLoading(true);
+    beginLoad('Cloning repository and building index (first run may take 1–2 min)...');
     addMessage('user', `Loading repository: ${url}`);
     try {
-      const response = await axios.post(`${API_BASE}/api/load-repo`, { repo_url: url });
+      const response = await axios.post(`${API_BASE}/api/load-repo`, { repo_url: url }, {
+        timeout: 300000,
+      });
       applySession(response.data, 'repo');
       addMessage('assistant',
         `**Repository loaded successfully!**\n\n` +
@@ -103,29 +126,28 @@ function App() {
         { isSessionLoaded: true }
       );
     } catch (error) {
-      addMessage('assistant',
-        `**Failed to load repository**: ${error.response?.data?.detail || error.message}`,
-        { isError: true }
-      );
+      addMessage('assistant', formatLoadError(error, 'Failed to load repository'), { isError: true });
     } finally {
-      setIsLoading(false);
+      endLoad();
     }
   };
 
   const loadRepoDemo = async () => {
-    setIsLoading(true);
+    beginLoad('Loading demo repository (first run may take 1–2 min)...');
     addMessage('user', 'Loading demo repository');
     try {
-      const response = await axios.post(`${API_BASE}/api/demo`);
+      const response = await axios.post(`${API_BASE}/api/demo`, null, {
+        timeout: 300000,
+      });
       applySession(response.data, 'repo');
       addMessage('assistant',
         `**Demo repository loaded!** (${response.data.stats.files_indexed} files)\n\nAsk me anything about the codebase!`,
         { isSessionLoaded: true }
       );
     } catch (error) {
-      addMessage('assistant', `Demo failed: ${error.message}`, { isError: true });
+      addMessage('assistant', formatLoadError(error, 'Demo failed'), { isError: true });
     } finally {
-      setIsLoading(false);
+      endLoad();
     }
   };
 
@@ -319,7 +341,9 @@ function App() {
               </div>
               <div className="title-sub">
                 <span className="status-dot"></span>
-                {isLoading ? 'Analyzing...' : (sessionLoaded ? 'Ready' : 'Awaiting incident data')}
+                {isLoading
+                  ? (loadStatus || (isIncident ? 'Correlating evidence...' : 'Analyzing...'))
+                  : (sessionLoaded ? 'Ready' : 'Awaiting incident data')}
               </div>
             </div>
           </div>
@@ -356,7 +380,12 @@ function App() {
                   <div className="typing-indicator">
                     <span></span><span></span><span></span>
                   </div>
-                  <div className="loading-text">{isIncident ? 'Correlating evidence...' : 'Analyzing...'}</div>
+                  <div className="loading-text">
+                    {loadStatus || (isIncident ? 'Correlating evidence...' : 'Analyzing...')}
+                  </div>
+                  {loadStatus && (
+                    <div className="loading-hint">Please wait — downloading models or cloning repo on first run.</div>
+                  )}
                 </div>
               </div>
             </div>
@@ -405,7 +434,7 @@ function App() {
         )}
       </main>
 
-      {showLoadModal && (
+      {showLoadModal && !isLoading && (
         <LoadModal
           repoUrl={repoUrl}
           setRepoUrl={setRepoUrl}
@@ -429,9 +458,11 @@ function LoadModal({ repoUrl, setRepoUrl, onIncidentDemo, onLoadRepo, onRepoDemo
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay modal-overlay--dialog" onClick={isLoading ? undefined : onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        {onClose && <button className="modal-close" onClick={onClose}></button>}
+        {onClose && !isLoading && (
+          <button className="modal-close" onClick={onClose} aria-label="Close"></button>
+        )}
         <div className="modal-icon"><FiAlertTriangle /></div>
         <h2>RCA Analyzer</h2>
         <p className="modal-subtitle">Investigate incidents with AI — logs, alarms, and history</p>
