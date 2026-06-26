@@ -34,6 +34,30 @@ npm start
 
 UI runs at `http://localhost:3000`
 
+### GitHub Codespaces / remote dev
+
+If the browser shows `ERR_CONNECTION_REFUSED` on `localhost:8001`, the frontend is calling your **local laptop** instead of the Codespace server.
+
+**Fix (already in latest code):** API calls use relative paths (`/api/...`) and the React dev proxy forwards to the backend inside the Codespace.
+
+**Run both services in the Codespace:**
+
+```bash
+# Terminal 1 — backend
+cd backend
+pip install -r requirements.txt
+PORT=8001 python main.py
+
+# Terminal 2 — frontend
+cd frontend
+npm install
+npm start
+```
+
+Open the **port 3000** URL from the Codespaces Ports tab (not `localhost:8001` in the browser).
+
+> Do **not** set `REACT_APP_API_URL=http://localhost:8001` in Codespaces — that breaks remote access.
+
 ### Demo Flow
 
 1. Open the app → click **Load Demo Incident**

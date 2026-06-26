@@ -11,7 +11,9 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './App.css';
 
-const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:8001';
+// Relative URLs use the CRA dev-server proxy (works in GitHub Codespaces).
+// Only set REACT_APP_API_URL for a split production deploy.
+const API_BASE = process.env.REACT_APP_API_URL || '';
 
 function App() {
   const [messages, setMessages] = useState([]);
