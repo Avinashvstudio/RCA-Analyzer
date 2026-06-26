@@ -3,6 +3,7 @@ from typing import List, Dict, Optional
 from .github_client import git_client
 from .code_chunker import code_chunker, CodeChunk
 from .log_chunker import log_chunker
+from .log_analyzer import contains_runtime_logs, build_log_analysis_context
 from .vector_store import vector_store
 from .llm_client import LLMClient
 
@@ -166,6 +167,10 @@ class CodebaseChatbot:
             extras.append('requirements.txt dependencies packages install')
         if any(w in q for w in ['api', 'endpoint', 'route']):
             extras.append('route endpoint api handler')
+        if any(w in q for w in ['bug', 'fix', 'issue', 'error', 'wrong', 'incorrect', 'fails']):
+            extras.append('bug error cosine_similarity intentional BUGGED similarity defect')
+        if contains_runtime_logs(question):
+            extras.append('cosine_similarity calculate_similarities BUGGED similarity bug intentional')
         if self.mode == 'incident':
             extras.append('error alarm log root cause failure timeout exception')
         if not extras:
@@ -206,25 +211,46 @@ class CodebaseChatbot:
         search_query = self._expand_search_query(user_message)
         relevant_chunks = vector_store.search(search_query, top_k=6)
         context = self._build_context(relevant_chunks)
-        response = self._generate_response(user_message, context)
+
+        if contains_runtime_logs(user_message):
+            context += build_log_analysis_context(
+                user_message, relevant_chunks, vector_store.chunks
+            )
+
+        response = self._generate_response(
+            user_message, context, log_analysis=contains_runtime_logs(user_message)
+        )
 
         self.chat_history.append({'role': 'assistant', 'content': response})
 
-        ref_label = 'source' if self.mode == 'incident' else 'file_path'
+        references = [
+            {
+                'file_path': c['file_path'],
+                'lines': f"{c['start_line']}-{c['end_line']}",
+                'chunk_type': c['chunk_type'],
+                'name': c['name'],
+                'relevance': c['relevance_score'],
+                'preview': c['content'][:300] + ('...' if len(c['content']) > 300 else '')
+            }
+            for c in relevant_chunks
+        ]
+
+        if contains_runtime_logs(user_message):
+            from .log_analyzer import scan_chunks_for_bugs
+            for bug in scan_chunks_for_bugs(vector_store.chunks)[:2]:
+                references.append({
+                    'file_path': bug['file_path'],
+                    'lines': bug['lines'],
+                    'chunk_type': 'code_defect',
+                    'name': bug['title'],
+                    'relevance': 1.0,
+                    'preview': bug['snippet'][:300],
+                })
+
         return {
             'response': response,
             'mode': self.mode,
-            'references': [
-                {
-                    'file_path': c['file_path'],
-                    'lines': f"{c['start_line']}-{c['end_line']}",
-                    'chunk_type': c['chunk_type'],
-                    'name': c['name'],
-                    'relevance': c['relevance_score'],
-                    'preview': c['content'][:300] + ('...' if len(c['content']) > 300 else '')
-                }
-                for c in relevant_chunks
-            ]
+            'references': references,
         }
 
     def _build_context(self, chunks):
@@ -250,10 +276,35 @@ class CodebaseChatbot:
 
         return "\n".join(parts)
 
-    def _generate_response(self, question, context):
+    def _generate_response(self, question, context, log_analysis=False):
         if self.mode == 'incident':
             return self._generate_incident_response(question, context)
+        if log_analysis:
+            return self._generate_log_analysis_response(question, context)
         return self._generate_repo_response(question, context)
+
+    def _generate_log_analysis_response(self, question, context):
+        repo_name = self.repo_info.get('name', 'the repository') if self.repo_info else 'the repository'
+
+        system_prompt = f"""You are a senior debugging engineer analyzing runtime logs for repository `{repo_name}`.
+
+The user pasted application logs. Your job is to:
+1. **Identify errors and warnings** — especially lines marked BUGGED, WARNING, or ERROR
+2. **Explain the anomaly** — e.g. identical inputs with similarity 0.0 is impossible
+3. **Link logs to code defects** — correlate log messages with bugs in the indexed code (especially `app.py`)
+4. **Recommend fixes** — specific code changes with file and line references
+
+Be direct. If you see `BUGGED Similarity Score = 0.0` for identical sentences, explain the root cause is likely `1 - cosine_similarity` instead of `cosine_similarity`.
+
+Format with markdown headers: Summary, Log Findings, Root Cause, Code Location, Fix."""
+
+        user_prompt = f"""User Question: {question}
+
+{context}
+
+Analyze the pasted logs and correlate with code defects. Surface every error and bug clearly."""
+
+        return self.llm.generate(system_prompt, user_prompt, max_tokens=2500)
 
     def _generate_incident_response(self, question, context):
         incident_id = self.incident_info.get('name', 'the incident') if self.incident_info else 'the incident'

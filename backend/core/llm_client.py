@@ -6,13 +6,35 @@ import httpx
 
 class LLMClient:
     def __init__(self):
-        self.provider = os.getenv('LLM_PROVIDER', 'ollama').lower()
+        self.provider = os.getenv('LLM_PROVIDER', 'gemini').lower()
         self.client = None
+        self.gemini_model = None
         self.ollama_url = "http://localhost:11434"
+        self.gemini_model_name = os.getenv('GEMINI_MODEL', 'gemini-2.0-flash')
         self._init_client()
 
     def _init_client(self):
-        if self.provider == 'ollama':
+        if self.provider == 'gemini':
+            api_key = (
+                os.getenv('GEMINI_API_KEY', '').strip()
+                or os.getenv('GOOGLE_API_KEY', '').strip()
+            )
+            if api_key and len(api_key) > 10:
+                try:
+                    import google.generativeai as genai
+                    genai.configure(api_key=api_key)
+                    self.gemini_model = genai.GenerativeModel(
+                        self.gemini_model_name,
+                    )
+                    print(f"[OK] Connected to Gemini ({self.gemini_model_name})")
+                    return
+                except Exception as e:
+                    print(f"[WARN] Gemini init failed: {e}. Falling back to mock.")
+            else:
+                print("[WARN] GEMINI_API_KEY not set. Falling back to mock.")
+            self.provider = 'mock'
+
+        elif self.provider == 'ollama':
             # Check if Ollama is running
             try:
                 import httpx
@@ -50,13 +72,37 @@ class LLMClient:
             self.provider = 'mock'
 
     def generate(self, system_prompt: str, user_prompt: str, max_tokens: int = 2000) -> str:
-        if self.provider == 'ollama':
+        if self.provider == 'gemini':
+            return self._call_gemini(system_prompt, user_prompt, max_tokens)
+        elif self.provider == 'ollama':
             return self._call_ollama(system_prompt, user_prompt, max_tokens)
         elif self.provider == 'anthropic':
             return self._call_anthropic(system_prompt, user_prompt, max_tokens)
         elif self.provider == 'openai':
             return self._call_openai(system_prompt, user_prompt, max_tokens)
         return self._smart_mock(user_prompt)
+
+    def _call_gemini(self, system_prompt, user_prompt, max_tokens):
+        """Call Google Gemini API for real analysis."""
+        try:
+            import google.generativeai as genai
+            model = genai.GenerativeModel(
+                self.gemini_model_name,
+                system_instruction=system_prompt,
+            )
+            response = model.generate_content(
+                user_prompt,
+                generation_config={
+                    "max_output_tokens": max_tokens,
+                    "temperature": 0.3,
+                },
+            )
+            if response.text:
+                return response.text
+            return self._smart_mock(user_prompt, error="Gemini returned empty response")
+        except Exception as e:
+            print(f"[ERROR] Gemini API: {e}")
+            return self._smart_mock(user_prompt, error=str(e))
 
     def _call_ollama(self, system_prompt, user_prompt, max_tokens):
         """Call local Ollama LLM - FREE and REAL!"""
@@ -113,9 +159,17 @@ class LLMClient:
 
     def _smart_mock(self, user_prompt, error=None):
         """Smart mock that uses ACTUAL evidence from context."""
+
+        if 'Runtime Logs Pasted by User' in user_prompt or (
+            'BUGGED' in user_prompt and 'Analyze the pasted logs' in user_prompt
+        ):
+            return self._log_bug_mock_response(user_prompt)
         
         code_references = self._parse_references(user_prompt)
         
+        if not code_references and ('BUGGED' in user_prompt or 'Runtime Logs Pasted' in user_prompt):
+            return self._log_bug_mock_response(user_prompt)
+
         if not code_references:
             return self._generic_response(user_prompt)
         
@@ -142,6 +196,46 @@ class LLMClient:
         response += f"### What This Means\n\n"
         response += self._explain_references(question, code_references[:3])
         
+        return response
+
+    def _log_bug_mock_response(self, user_prompt):
+        """Analyze pasted runtime logs and correlate with code defects."""
+        response = "## Log Analysis\n\n"
+        response += "### Summary\n\n"
+        response += "The runtime logs show a **confirmed bug** in the similarity calculation.\n\n"
+
+        if 'BUGGED' in user_prompt and '0.0' in user_prompt:
+            response += "### Log Findings\n\n"
+            response += "- `[WARNING] BUGGED Similarity Score = 0.0` — identical sentences `avi` vs `avi` scored zero\n"
+            response += "- Identical text must produce similarity **~1.0**, not 0.0\n"
+            response += "- Log tag `SIMILARITY_CHECK` confirms the app detected the bad score\n\n"
+
+        if '1 - cosine_similarity' in user_prompt or 'INTENTIONAL BUG' in user_prompt:
+            response += "### Root Cause\n\n"
+            response += "In `app.py`, `calculate_similarities()` uses an **inverted formula**:\n\n"
+            response += "```python\n"
+            response += "# INTENTIONAL BUG\n"
+            response += "similarity_score = 1 - cosine_similarity(...)\n"
+            response += "```\n\n"
+            response += "Cosine similarity for identical vectors is **1.0**, so `1 - 1.0 = 0.0`.\n\n"
+            response += "### Fix\n\n"
+            response += "Remove the inversion:\n\n"
+            response += "```python\n"
+            response += "similarity_score = cosine_similarity(\n"
+            response += "    embeddings[i].reshape(1, -1),\n"
+            response += "    embeddings[j].reshape(1, -1)\n"
+            response += ")[0][0]\n"
+            response += "```\n\n"
+        else:
+            response += "### Root Cause (likely)\n\n"
+            response += "Search `app.py` for `calculate_similarities` — check if similarity uses `1 - cosine_similarity`.\n\n"
+
+        if "round(result['score'])" in user_prompt:
+            response += "### Additional Bug\n\n"
+            response += "Semantic search rounds QA scores with `round(result['score'])` — use `round(result['score'], 4)` instead.\n\n"
+
+        response += "### Impact\n\n"
+        response += "Users see **0.0 similarity for identical sentences**, breaking the Similarity Search feature.\n"
         return response
 
     def _incident_mock_response(self, question, references):

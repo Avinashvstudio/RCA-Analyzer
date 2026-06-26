@@ -68,19 +68,31 @@ Open the **port 3000** URL from the Codespaces Ports tab (not `localhost:8001` i
    - "Have we seen a similar incident before?"
    - "What are the recommended remediation steps?"
 
-## LLM Configuration (optional)
+## LLM Configuration
 
-Works out of the box with a **smart mock** that returns evidence-backed RCA answers.
+### Google Gemini (recommended)
 
-For real LLM responses, set in `backend/.env`:
+1. Get an API key from [Google AI Studio](https://aistudio.google.com/apikey)
+2. Create `backend/.env`:
 
 ```env
-LLM_PROVIDER=ollama    # or anthropic, openai
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_key_here
+GEMINI_MODEL=gemini-2.0-flash
+PORT=8001
+```
+
+3. Restart the backend — you should see `[OK] Connected to Gemini`
+
+### Other providers
+
+Works out of the box with a **smart mock** if no API key is configured.
+
+```env
+LLM_PROVIDER=ollama    # or anthropic, openai, mock
 ANTHROPIC_API_KEY=...
 OPENAI_API_KEY=...
 ```
-
-For Ollama: `ollama pull llama3` and ensure Ollama is running.
 
 ## API Endpoints
 

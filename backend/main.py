@@ -46,11 +46,11 @@ INCIDENT_QUESTIONS = [
 
 REPO_QUESTIONS = [
     "What does this project do? Give me an overview.",
+    "Find bugs or errors in this codebase.",
+    "Analyze these logs for bugs and root cause.",
     "Explain the main architecture and design patterns.",
     "What are the key functions and classes?",
     "Show me how authentication is implemented.",
-    "Find potential bugs or security issues.",
-    "What are the main dependencies?",
 ]
 
 
@@ -60,7 +60,7 @@ async def root():
         "name": "RCA Analyzer",
         "version": "1.0.0",
         "status": "operational",
-        "llm_provider": os.getenv('LLM_PROVIDER', 'mock'),
+        "llm_provider": os.getenv('LLM_PROVIDER', 'gemini'),
         "modes": ["incident", "repo"],
     }
 
