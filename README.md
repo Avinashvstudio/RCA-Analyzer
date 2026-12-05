@@ -1,6 +1,22 @@
 # RCA Analyzer — Demo MVP
 
-AI-powered root cause analysis for distributed system incidents. Correlate logs, alarms, and past postmortems to reduce MTTR.
+AI-powered **root cause analysis** for distributed system incidents. Correlate logs, alarms, and past postmortems with RAG + an LLM to reduce MTTR. Strong fit for automated threat/incident diagnosis and system-reliability labs.
+
+## Architecture
+
+```
+Logs + Alarms + Postmortems
+        ↓
+   semantic chunking (log_chunker)
+        ↓
+   MiniLM + FAISS vector store
+        ↓
+   RAG chatbot (Gemini / Ollama / OpenAI / mock)
+        ↓
+   Evidence-backed RCA answers
+```
+
+Backend: FastAPI (`backend/`). Frontend: React (`frontend/`).
 
 ## Demo Scenario
 
